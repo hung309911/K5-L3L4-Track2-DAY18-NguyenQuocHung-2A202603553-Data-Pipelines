@@ -57,7 +57,9 @@ def run_delete_visibility_drill(
         db.create_replication_slot(slot, start_lsn=0)
         for shipment in shipments:
             db.insert_shipment(shipment)
-        last_seed_timestamp = max(shipment["updated_at_ms"] for shipment in shipments)
+        last_seed_timestamp = max(
+            (int(shipment.get("updated_at_ms", 0)) for shipment in shipments), default=0
+        )
         for step, status in enumerate(("IN_TRANSIT", "DELIVERY_FAILED", "COD_COLLECTED"), start=1):
             db.update_shipment_status(hop_shipment_id, status, last_seed_timestamp + step)
         db.hard_delete_shipment(delete_shipment_id, last_seed_timestamp + 4)
@@ -102,16 +104,27 @@ def write_order_and_outbox_atomic(
     event_type: str = "ShipmentCreated",
     fail_after_order: bool = False,
 ) -> bool:
-    """TODO 2: Insert order into `cod_shipments` and outbox record into `outbox_events`
+    """Insert order into `cod_shipments` and outbox record into `outbox_events`
     inside ONE atomic SQLite transaction (`with db.transaction():`).
 
     If `fail_after_order=True`, raise RuntimeError AFTER inserting the order and BEFORE
     inserting the outbox record so the transaction rolls back BOTH writes.
     Return True on commit.
     """
-    # TODO 2: Replace placeholder with atomic transaction implementation.
-    _ = (db, order, event_id, event_type, fail_after_order)
-    return False
+    with db.transaction():
+        db.insert_shipment(order)
+        if fail_after_order:
+            raise RuntimeError("Simulated failure between shipment and outbox writes")
+        db.insert_outbox_event(
+            {
+                "id": event_id,
+                "aggregatetype": "Shipment",
+                "aggregateid": order["shipment_id"],
+                "type": event_type,
+                "payload": order,
+            }
+        )
+    return True
 
 
 def route_outbox_event(
@@ -119,7 +132,7 @@ def route_outbox_event(
     outbox_record: Dict[str, Any],
     topic_prefix: str = "logix",
 ) -> KafkaMessage:
-    """TODO 3: Simulate Debezium Outbox Event Router SMT.
+    """Simulate Debezium Outbox Event Router SMT.
 
     Routing rules:
         - Destination topic: f"{topic_prefix}.outbox.event.{outbox_record['aggregatetype']}"
@@ -127,9 +140,15 @@ def route_outbox_event(
         - Kafka message value: parsed JSON dict from outbox_record["payload"]
         - Headers: {"event_id": outbox_record["id"], "event_type": outbox_record["type"]}
     """
-    # TODO 3: Replace placeholder with broker.produce(...) call using Outbox Event Router rules.
-    _ = (outbox_record, topic_prefix)
-    return broker.produce("placeholder.topic", key="placeholder", value=None)
+    payload = outbox_record["payload"]
+    if isinstance(payload, str):
+        payload = json.loads(payload)
+    return broker.produce(
+        topic=f"{topic_prefix}.outbox.event.{outbox_record['aggregatetype']}",
+        key=str(outbox_record["aggregateid"]),
+        value=payload,
+        headers={"event_id": outbox_record["id"], "event_type": outbox_record["type"]},
+    )
 
 
 # =============================================================================
