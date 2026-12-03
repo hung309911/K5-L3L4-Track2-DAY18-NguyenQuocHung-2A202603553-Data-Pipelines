@@ -1,6 +1,5 @@
 # Báo cáo cá nhân — Lab 18 Data Pipelines
 
-Bản nháp kỹ thuật do Codex chuẩn bị. Các số liệu bên dưới lấy từ lượt chạy thật trên dữ liệu LogiX-VN được cấp.
 
 ## 1. Thông tin
 
