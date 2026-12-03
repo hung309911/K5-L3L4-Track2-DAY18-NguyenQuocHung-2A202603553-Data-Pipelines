@@ -1,6 +1,6 @@
-"""LAB 18 Starter Template — Day 18: Data Pipelines (LogiX-VN Zero-Key Edition).
+"""Lab 18 — Day 18: Data Pipelines (LogiX-VN Zero-Key Edition).
 
-Complete the 7 numbered TODO functions across the 5 Core Milestones:
+Seven functions cover the five core milestones:
 - Milestone 1 (Core): run_delete_visibility_drill
 - Milestone 2 (Core): write_order_and_outbox_atomic, route_outbox_event
 - Milestone 3 (Core — Primary Grading Proof): consume_batch_with_sink, run_crash_and_replay_proof
@@ -335,7 +335,7 @@ def check_schema_evolution_backward(
     subject: str,
     candidate_schema: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """TODO 7: Validate `candidate_schema` against the latest registered schema under BACKWARD compatibility.
+    """Validate `candidate_schema` against the latest registered schema under BACKWARD compatibility.
 
     BACKWARD rules (new consumer reading old producer data):
         - If no previous schema exists for `subject`: compatible=True, register and return.
@@ -350,34 +350,51 @@ def check_schema_evolution_backward(
         - breaking_fields: List[str]
         - reasons: List[str]
     """
-    # TODO 7: Implement BACKWARD compatibility check.
-    _ = (registry, subject, candidate_schema)
+    previous = registry.get_latest_schema(subject)
+    breaking_fields = []
+    reasons = []
+    if previous is not None:
+        previous_fields = {field["name"]: field for field in previous["fields"]}
+        for field in candidate_schema["fields"]:
+            name = field["name"]
+            if name not in previous_fields:
+                if field.get("required", False) and "default" not in field:
+                    breaking_fields.append(name)
+                    reasons.append(f"{name}: new required field has no default")
+                continue
+            previous_type = previous_fields[name]["type"]
+            if field["type"] != previous_type:
+                breaking_fields.append(name)
+                reasons.append(f"{name}: type changed from {previous_type} to {field['type']}")
+
+    compatible = not breaking_fields
     return {
-        "compatible": False,
-        "registered_version": None,
-        "breaking_fields": [],
-        "reasons": ["Not implemented yet"],
+        "compatible": compatible,
+        "registered_version": registry.register_raw(subject, candidate_schema) if compatible else None,
+        "breaking_fields": breaking_fields,
+        "reasons": reasons,
     }
 
 
 def main() -> None:
-    """Smoke runner so the starter executes cleanly out of the box (Gate G7)."""
-    print("=== LAB 18 Smoke Run (Starter Template) ===")
+    """Run each milestone against the packaged sample data."""
+    print("=== LAB 18 Smoke Run ===")
     m1 = run_delete_visibility_drill()
     print(f"[M1 Delete Visibility]  batch_saw_delete={m1['batch_saw_delete']} | tombstones={len(m1['tombstone_events'])}")
 
     db = SourceDatabase()
-    m2_ok = write_order_and_outbox_atomic(
-        db,
-        {"shipment_id": "LX-SMOKE-1", "depot_id": "HN-CG", "cod_amount_vnd": 100000, "status": "CREATED"},
-        event_id="evt-smoke-1",
-    )
+    with closing(db.conn):
+        m2_ok = write_order_and_outbox_atomic(
+            db,
+            {"shipment_id": "LX-SMOKE-1", "depot_id": "HN-CG", "cod_amount_vnd": 100000, "status": "CREATED"},
+            event_id="evt-smoke-1",
+        )
     print(f"[M2 Outbox Atomic]      committed={m2_ok}")
 
     m3 = run_crash_and_replay_proof()
     print(
         f"[M3 Crash & Replay]     merge_matches_golden={m3['merge_matches_golden']} "
-        f"| append_corrupted={m3['append_corrupted']}"
+        f"| append_corrupted={m3['append_corrupted']} | replay_extra_rows={m3['replay_extra_rows']}"
     )
 
     m4 = run_slot_hygiene_drill()
@@ -392,7 +409,6 @@ def main() -> None:
         reg = LocalSchemaRegistry(compatibility="BACKWARD")
         r1 = check_schema_evolution_backward(reg, schemas["subject"], schemas["v1_baseline"])
         print(f"[M5 Schema BACKWARD]    v1_compatible={r1['compatible']}")
-    print("Starter template ran cleanly without crashing. Now complete TODO 1-7!")
 
 
 if __name__ == "__main__":
